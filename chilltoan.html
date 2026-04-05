@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Kiểm tra — 45 phút</title>
+<style>
+  :root{--accent:#0b6edb;--danger:#d9534f;--success:#28a745;--muted:#6c757d;--card:#ffffff;}
+  html,body{height:100%;margin:0;font-family:Inter, "Segoe UI", Roboto, Arial, sans-serif;background:#f5f8fb;}
+  .wrap{max-width:1100px;margin:18px auto;display:grid;grid-template-columns:1fr 420px;gap:18px;padding:12px;box-sizing:border-box;}
+  .card{background:var(--card);border-radius:10px;padding:14px;border:1px solid rgba(0,0,0,0.06);box-shadow:0 6px 18px rgba(20,30,50,0.04);}
+  .left{min-height:60vh}
+  h1{margin:0 0 8px 0;color:var(--accent);font-size:20px}
+  .desc{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .timer{font-weight:800;color:var(--danger);font-size:28px;padding:8px 12px;border-radius:8px;border:2px solid var(--danger);background:#fff;display:inline-block;min-width:110px;text-align:center}
+  .student{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  input[type="text"].name{flex:1;padding:10px;border-radius:8px;border:1px solid #ddd;font-size:15px}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .qbox{display:flex;align-items:center;gap:8px;background:#fbfdff;padding:8px;border-radius:8px;border:1px solid #eef2f6}
+  .qbox b{width:36px}
+  .qbox input{flex:1;padding:8px;border-radius:6px;border:1px solid #dfe7ef;text-align:center;font-weight:600}
+  .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+  .btn{background:var(--success);color:#fff;padding:10px 14px;border-radius:8px;border:none;font-weight:700;cursor:pointer}
+  .btn.secondary{background:#f0f0f0;color:#333;border:1px solid #ddd}
+  .small{font-size:13px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{padding:8px;border:1px solid #eef2f6;text-align:center;font-size:13px}
+  th{background:var(--accent);color:#fff;font-weight:700}
+  #leaderboard{max-height:60vh;overflow:auto}
+  @media (max-width:980px){.wrap{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card left">
+    <h1>Phiếu làm bài — 45 phút</h1>
+    <div class="desc">Nhập họ tên, làm bài trong 45 phút. Khi nộp, kết quả sẽ gửi lên server và bảng xếp hạng cập nhật cho tất cả.</div>
+
+    <div class="student">
+      <input id="student_name" class="name" type="text" placeholder="Họ và tên học sinh..." autocomplete="off" />
+      <div id="time" class="timer">45:00</div>
+    </div>
+
+    <div class="small">Nhập đáp án 30 câu (chấp nhận dấu chấm hoặc dấu phẩy cho số thập phân).</div>
+    <div id="inputs" class="grid" style="margin-top:10px"></div>
+
+    <div class="actions">
+      <button id="btnReset" class="btn secondary" type="button">Xóa tất cả</button>
+      <button id="btnSubmit" class="btn" type="button">NỘP BÀI</button>
+    </div>
+
+    <div style="margin-top:12px" class="small">Ghi chú: nếu không cấu hình server, trang vẫn chấm cục bộ và hiển thị bảng xếp hạng tạm thời.</div>
+  </div>
+
+  <div class="card" id="rightCard">
+    <h1 style="font-size:18px;margin-bottom:6px">Bảng xếp hạng</h1>
+    <div class="small">Bảng xếp hạng được lấy từ server định kỳ. Nếu server chưa cấu hình, hiển thị kết quả cục bộ.</div>
+
+    <div id="leaderboard">
+      <table aria-label="Bảng xếp hạng">
+        <thead><tr><th>STT</th><th style="text-align:left;padding-left:8px">Họ Tên</th><th>Điểm</th><th>Thời gian</th></tr></thead>
+        <tbody id="lb_body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================== CẤU HÌNH ==================
+   Dán URL Web App (Google Apps Script) hoặc endpoint server vào SCRIPT_URL.
+   Nếu để trống, hệ thống sẽ chỉ hiển thị BXH cục bộ (không chia sẻ).
+*/
+const SCRIPT_URL = ""; // ví dụ: "https://script.google.com/macros/s/XXX/exec"
+const POLL_INTERVAL = 10000; // ms, lấy BXH định kỳ
+const TOTAL_QUESTIONS = 30;
+const TOTAL_POINTS = 10;
+
+/* ====== KEY (đáp án) ====== */
+const KEY = ["2","4036","7","4","2020","6","-24","56","0.98","3","2","92","-1","0.88","0.09","0.32","0.36","2","15","1","-1","20","297","-2","16","1.15","-1.7","90","132","151"];
+
+/* ====== TẠO INPUTS ====== */
+const inputsEl = document.getElementById('inputs');
+for(let i=1;i<=TOTAL_QUESTIONS;i++){
+  const div = document.createElement('div');
+  div.className = 'qbox';
+  div.innerHTML = `<b>${i}.</b><input id="q${i}" inputmode="text" autocomplete="off" placeholder="Đáp án">`;
+  inputsEl.appendChild(div);
+}
+
+/* ====== TIMER ====== */
+let timeLeft = 45 * 60;
+const timeEl = document.getElementById('time');
+let timerId = null;
+function formatTime(t){ const m=Math.floor(t/60); const s=t%60; return (m<10?'0'+m:m)+':'+(s<10?'0'+s:s); }
+timeEl.textContent = formatTime(timeLeft);
+function startTimer(){
+  timerId = setInterval(()=>{ timeLeft--; timeEl.textContent = formatTime(timeLeft); if(timeLeft<=0){ clearInterval(timerId); autoSubmit(); } },1000);
+}
+startTimer();
+
+/* ====== HELPERS ====== */
+function normalizeAnswer(ans){
+  if(ans === null || ans === undefined) return '';
+  return String(ans).trim().replace(/\s+/g,' ').replace(',', '.');
+}
+function isEqualAnswer(userAns, keyAns){
+  const u = normalizeAnswer(userAns);
+  const k = normalizeAnswer(keyAns);
+  const uNum = Number(u);
+  const kNum = Number(k);
+  if(!isNaN(uNum) && !isNaN(kNum)) return Math.abs(uNum - kNum) < 1e-9;
+  return u.toLowerCase() === k.toLowerCase();
+}
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ====== LOCAL STORAGE DRAFT ====== */
+window.addEventListener('beforeunload', () => {
+  const data = {
+    name: document.getElementById('student_name').value,
+    answers: Array.from({length: TOTAL_QUESTIONS}, (_,i)=>document.getElementById('q'+(i+1)).value),
+    timeLeft: timeLeft
+  };
+  localStorage.setItem('exam_draft_v2', JSON.stringify(data));
+});
+(function restoreDraft(){
+  try{
+    const raw = localStorage.getItem('exam_draft_v2');
+    if(!raw) return;
+    const d = JSON.parse(raw);
+    if(d.name) document.getElementById('student_name').value = d.name;
+    if(Array.isArray(d.answers)) d.answers.forEach((a,i)=>{ if(document.getElementById('q'+(i+1))) document.getElementById('q'+(i+1)).value = a; });
+    if(typeof d.timeLeft === 'number' && d.timeLeft > 0){ timeLeft = d.timeLeft; timeEl.textContent = formatTime(timeLeft); }
+  }catch(e){ console.warn('Không thể khôi phục draft', e); }
+})();
+
+/* ====== SUBMIT & SCORING ====== */
+const btnSubmit = document.getElementById('btnSubmit');
+const btnReset = document.getElementById('btnReset');
+let submitting = false;
+
+btnReset.addEventListener('click', ()=> {
+  if(!confirm('Xóa tất cả đáp án?')) return;
+  for(let i=1;i<=TOTAL_QUESTIONS;i++) document.getElementById('q'+i).value = '';
+});
+
+btnSubmit.addEventListener('click', ()=> submitExam());
+
+function computeScoreAndPayload(){
+  let correct = 0;
+  const answers = [];
+  for(let i=1;i<=TOTAL_QUESTIONS;i++){
+    const val = document.getElementById('q'+i).value.trim();
+    answers.push(val);
+    if(isEqualAnswer(val, KEY[i-1])) correct++;
+  }
+  const score = Number((correct * (TOTAL_POINTS / TOTAL_QUESTIONS)).toFixed(2));
+  const timeUsedSec = (45*60 - timeLeft);
+  const m = Math.floor(timeUsedSec/60);
+  const s = timeUsedSec % 60;
+  const timeUsed = `${m}p${s}s`;
+  const name = document.getElementById('student_name').value.trim();
+  return { name, score, rawScore: correct, timeUsedSec, timeUsed, answers };
+}
+
+async function submitExam(){
+  if(submitting) return;
+  const name = document.getElementById('student_name').value.trim();
+  if(!name){ alert('Nhập họ tên trước khi nộp.'); document.getElementById('student_name').focus(); return; }
+  if(!confirm('Xác nhận nộp bài?')) return;
+  submitting = true;
+  btnSubmit.disabled = true;
+  btnSubmit.textContent = 'ĐANG NỘP...';
+
+  const payload = computeScoreAndPayload();
+
+  if(!SCRIPT_URL){
+    // local mode: render local leaderboard
+    renderLeaderboardLocal([payload]);
+    alert(`Nộp thành công (chế độ local). Điểm: ${payload.score} (${payload.rawScore}/${TOTAL_QUESTIONS})`);
+    btnSubmit.textContent = 'ĐÃ NỘP';
+    submitting = false;
+    clearInterval(timerId);
+    return;
+  }
+
+  try {
+    const res = await fetch(SCRIPT_URL, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(payload),
+      mode: 'cors'
+    });
+    if(!res.ok) throw new Error('Server trả lỗi ' + res.status);
+    const data = await res.json();
+    if(Array.isArray(data)) renderLeaderboardObjects(data);
+    alert(`Nộp thành công. Điểm: ${payload.score} (${payload.rawScore}/${TOTAL_QUESTIONS})`);
+    btnSubmit.textContent = 'ĐÃ NỘP';
+    clearInterval(timerId);
+  } catch(err){
+    console.error('Lỗi khi nộp:', err);
+    alert('Không gửi được kết quả: ' + err.message + '. Hiển thị cục bộ.');
+    renderLeaderboardLocal([payload]);
+    btnSubmit.textContent = 'THỬ LẠI';
+  } finally {
+    submitting = false;
+    btnSubmit.disabled = false;
+  }
+}
+
+function autoSubmit(){
+  // tự nộp khi hết giờ
+  if(confirm('Hết giờ. Tự động nộp bài?')) submitExam();
+}
+
+/* ====== LEADERBOARD RENDER ====== */
+function renderLeaderboardLocal(list){
+  // list: array of payload-like objects
+  renderLeaderboardObjects(list.map((x,idx)=>({
+    name: x.name || ('Học sinh ' + (idx+1)),
+    score: Number(x.score || 0),
+    timeUsed: x.timeUsed || '',
+    timeUsedSec: x.timeUsedSec || 0
+  })));
+}
+
+function renderLeaderboardObjects(arr){
+  const normalized = arr.map(a => ({
+    name: String(a.name || '').trim(),
+    score: Number(a.score || 0),
+    timeUsed: a.timeUsed || '',
+    timeUsedSec: (typeof a.timeUsedSec === 'number' && a.timeUsedSec>=0) ? a.timeUsedSec : parseTimeToSec(a.timeUsed)
+  }));
+  normalized.sort((A,B) => {
+    if(B.score !== A.score) return B.score - A.score;
+    return (A.timeUsedSec || 0) - (B.timeUsedSec || 0);
+  });
+  const tbody = document.getElementById('lb_body');
+  tbody.innerHTML = '';
+  normalized.forEach((r, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${idx+1}</td><td style="text-align:left;padding-left:8px">${escapeHtml(r.name)}</td><td>${r.score.toFixed(2)}</td><td>${formatSecToStr(r.timeUsedSec)}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+
+function parseTimeToSec(t){
+  if(!t) return 0;
+  const mps = /(\d+)\s*p\s*(\d+)\s*s/i.exec(t);
+  if(mps) return Number(mps[1])*60 + Number(mps[2]);
+  const mmss = /(\d+):(\d+)/.exec(t);
+  if(mmss) return Number(mmss[1])*60 + Number(mmss[2]);
+  const n = Number(t);
+  if(!isNaN(n)) return n;
+  return 0;
+}
+function formatSecToStr(sec){
+  if(!sec && sec !== 0) return '';
+  const m = Math.floor(sec/60);
+  const s = sec%60;
+  return `${m}p${s}s`;
+}
+
+let pollId = null;
+async function fetchLeaderboard(){
+  if(!SCRIPT_URL) return;
+  try {
+    const res = await fetch(SCRIPT_URL, { method: 'GET', mode: 'cors' });
+    if(!res.ok) throw new Error('Server trả lỗi ' + res.status);
+    const data = await res.json();
+    if(Array.isArray(data)) renderLeaderboardObjects(data);
+  } catch(err){
+    console.warn('Không lấy được BXH:', err.message);
+  }
+}
+function startPolling(){
+  if(!SCRIPT_URL) return;
+  fetchLeaderboard();
+  pollId = setInterval(fetchLeaderboard, POLL_INTERVAL);
+}
+function stopPolling(){ if(pollId) clearInterval(pollId); pollId = null; }
+
+if(SCRIPT_URL) startPolling();
+</script>
+</body>
+</html>
